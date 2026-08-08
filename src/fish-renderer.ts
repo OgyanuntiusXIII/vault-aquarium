@@ -34,6 +34,8 @@ interface DragState {
 
 const APPEARANCE_TIME_CONSTANT_MS = 6 * 60 * 60 * 1000;
 const DRAG_THRESHOLD_PX = 5;
+/** dartTo() の既定の所要時間 */
+const DART_DURATION_MS = 720;
 // 素材PNGは実魚領域(1753x1316)へクロップ済みなので、キャンバスは表示枠と一致する。
 // 旧素材(3489x2617・余白込み)時代はここでオフセットしてクロップしていた。
 const CANVAS_TO_CROP_WIDTH = 1;
@@ -251,7 +253,8 @@ export class FishRenderer {
     }
     this.dragState = null;
     this.fishButtonEl.removeClass("is-dragging");
-    if (!drag.moved) this.startDart(performance.now());
+    // ドラッグしていなければクリック。その場でメニューを開閉する。
+    if (!drag.moved) this.setActionOpen(!this.actionOpen);
     event.preventDefault();
   };
 
@@ -264,7 +267,7 @@ export class FishRenderer {
   private readonly handleClick = (event: MouseEvent): void => {
     event.stopPropagation();
     // ポインター操作はpointerupで処理済み。detail=0のキーボード操作だけ補完する。
-    if (event.detail === 0) this.startDart(performance.now());
+    if (event.detail === 0) this.setActionOpen(!this.actionOpen);
   };
 
   private setActionOpen(open: boolean): void {
@@ -274,32 +277,37 @@ export class FishRenderer {
     this.fishButtonEl.setAttribute("aria-expanded", open ? "true" : "false");
   }
 
-  private startDart(now: number): void {
+  /**
+   * 指定した座標へ素早く泳ぐ。座標は表示可能な範囲へ丸める。
+   *
+   * クリック操作からは呼ばない（クリックはその場でメニューを開く）。
+   * 「餌の位置へ泳がせる」など、外側から魚を動かすための公開APIとして残している。
+   */
+  public dartTo(
+    targetX: number,
+    targetY: number,
+    durationMs: number = DART_DURATION_MS,
+  ): void {
     if (this.dartMotion) return;
     this.setActionOpen(false);
     this.onDartStart();
-    const size = this.visualEl.getBoundingClientRect().width;
-    const height = this.visualEl.getBoundingClientRect().height;
+    const { width: size, height } = this.visualEl.getBoundingClientRect();
     const { width: viewportWidth, height: viewportHeight } =
       this.getViewportSize();
-    const minimumX = 16;
-    const maximumX = Math.max(minimumX, viewportWidth - size - 16);
-    const maximumY = Math.max(72, viewportHeight - height - 24);
-    const midpointX = (minimumX + maximumX) / 2;
-    const targetX =
-      this.x < midpointX
-        ? minimumX + (maximumX - minimumX) * 0.78
-        : minimumX + (maximumX - minimumX) * 0.16;
-    const verticalShift = this.baseY < viewportHeight / 2 ? 120 : -120;
-    const targetY = clamp(this.baseY + verticalShift, 72, maximumY);
-    this.direction = targetX > this.x ? 1 : -1;
+    const clampedX = clamp(targetX, 16, Math.max(16, viewportWidth - size - 16));
+    const clampedY = clamp(
+      targetY,
+      72,
+      Math.max(72, viewportHeight - height - 24),
+    );
+    this.direction = clampedX > this.x ? 1 : -1;
     this.dartMotion = {
-      startedAt: now,
-      duration: 720,
+      startedAt: performance.now(),
+      duration: Math.max(1, durationMs),
       startX: this.x,
       startY: this.baseY,
-      targetX,
-      targetY,
+      targetX: clampedX,
+      targetY: clampedY,
     };
     this.fishButtonEl.addClass("is-darting");
   }
@@ -407,7 +415,6 @@ export class FishRenderer {
         this.baseY = this.dartMotion.targetY;
         this.dartMotion = null;
         this.fishButtonEl.removeClass("is-darting");
-        this.setActionOpen(true);
       }
     } else if (!this.dragState?.moved) {
       this.x += this.direction * this.settings.swimSpeed * (deltaMs / 1000);
