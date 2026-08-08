@@ -187,31 +187,38 @@ body:not(.is-mobile) .vault-aquarium-overlay {
 .vault-aquarium-fins-motion,
 .vault-aquarium-fins-line-motion {
   transform-origin: 57.35% 42.37%;
-  animation: vault-aquarium-fin-wave 4.8s ease-in-out infinite;
+  animation: vault-aquarium-fin-wave var(--fish-fin-duration, 4.8s) ease-in-out
+    infinite;
 }
 
 .vault-aquarium-pectoral-motion {
   transform-origin: 25.5% 52.32%;
-  animation: vault-aquarium-pectoral-wave 2.7s ease-in-out infinite;
+  /* 胸びれは背びれ・尾びれより速く動かす。比率は従来どおり 2.7s / 4.8s。 */
+  animation: vault-aquarium-pectoral-wave
+    calc(var(--fish-fin-duration, 4.8s) * 0.5625) ease-in-out infinite;
 }
 
+/*
+ * --fish-fin-swing はヒレの振れ幅の倍率（0.55〜1.5）。
+ * 「元気さ」が低いほど小さく、ゆっくり振る。既定の 1 は従来と同じ振れ幅。
+ */
 @keyframes vault-aquarium-fin-wave {
   0%,
   100% {
-    transform: rotate(-1.1deg) scaleY(0.975);
+    transform: rotate(calc(-1.1deg * var(--fish-fin-swing, 1))) scaleY(0.975);
   }
   50% {
-    transform: rotate(1.3deg) scaleY(1.035);
+    transform: rotate(calc(1.3deg * var(--fish-fin-swing, 1))) scaleY(1.035);
   }
 }
 
 @keyframes vault-aquarium-pectoral-wave {
   0%,
   100% {
-    transform: rotate(-3.5deg) scaleY(0.96);
+    transform: rotate(calc(-3.5deg * var(--fish-fin-swing, 1))) scaleY(0.96);
   }
   50% {
-    transform: rotate(5deg) scaleY(1.06);
+    transform: rotate(calc(5deg * var(--fish-fin-swing, 1))) scaleY(1.06);
   }
 }
 

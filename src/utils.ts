@@ -83,6 +83,11 @@ export function lerpAppearance(
     structureDetail:
       current.structureDetail +
       (target.structureDetail - current.structureDetail) * amount,
+    primaryShare:
+      current.primaryShare +
+      (target.primaryShare - current.primaryShare) * amount,
+    vitality:
+      current.vitality + (target.vitality - current.vitality) * amount,
   };
 
   const closeEnough =

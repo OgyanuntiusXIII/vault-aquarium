@@ -14,6 +14,8 @@ export const DEFAULT_APPEARANCE: FishAppearance = {
   boundarySoftness: 0.5,
   fragmentation: 0,
   structureDetail: 0,
+  primaryShare: 0.5,
+  vitality: 0.4,
 };
 
 export const DEFAULT_SETTINGS: VaultAquariumSettings = {
@@ -28,7 +30,7 @@ export const DEFAULT_SETTINGS: VaultAquariumSettings = {
 export function createDefaultData(now = new Date()): VaultAquariumData {
   const iso = now.toISOString();
   return {
-    dataVersion: 7,
+    dataVersion: 8,
     settings: structuredClone(DEFAULT_SETTINGS),
     installedAt: iso,
     currentAppearance: structuredClone(DEFAULT_APPEARANCE),
@@ -98,6 +100,6 @@ export function mergeData(
     };
     merged.appearanceUpdatedAt = new Date().toISOString();
   }
-  merged.dataVersion = 7;
+  merged.dataVersion = 8;
   return merged;
 }

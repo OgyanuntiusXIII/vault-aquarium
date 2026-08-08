@@ -461,15 +461,18 @@ export class FishRenderer {
 
   private applyAppearance(appearance: FishAppearance): void {
     this.canvasEl.style.setProperty("--fish-body", appearance.bodyColor);
-    this.canvasEl.style.setProperty("--fish-fin", appearance.finColor);
-    this.canvasEl.setCssProps({ "--fish-line": "var(--text-normal)" });
+    // --fish-fin / --fish-line / --fish-detail / --fish-softness は
+    // styles.css のどのルールも読んでいなかったので書くのをやめた。
+    // 線画は黒・不透明・最前面の固定仕様なのでテーマ色へ連動させない。
+
+    // ヒレの振り方に「元気さ」を出す。規模が大きくリンクが密なほど速く大きく振る。
     this.canvasEl.style.setProperty(
-      "--fish-detail",
-      `${appearance.structureDetail}`,
+      "--fish-fin-duration",
+      `${(6.4 - appearance.vitality * 3.4).toFixed(2)}s`,
     );
     this.canvasEl.style.setProperty(
-      "--fish-softness",
-      `${appearance.boundarySoftness * 0.65}px`,
+      "--fish-fin-swing",
+      `${(0.55 + appearance.vitality * 0.95).toFixed(2)}`,
     );
 
     const background = this.patternBackground(appearance);
@@ -494,8 +497,15 @@ export class FishRenderer {
     const second = colors[1] ?? appearance.patternColor;
     const third = colors[2] ?? first;
 
+    // 上位2グループの実比率で境目の位置が決まり、リンクの豊かさで境目のにじみ幅が決まる。
+    // 旧実装は 49% / 51% の固定値で、どのヴォルトでも同じ見た目になっていた。
+    const split = clamp(appearance.primaryShare, 0.12, 0.88) * 100;
+    const blend = 2 + appearance.boundarySoftness * 26;
+
     if (appearance.patternType === "bicolor") {
-      return `linear-gradient(105deg, ${first} 0 49%, ${second} 51% 100%)`;
+      const from = Math.max(0, split - blend / 2);
+      const to = Math.min(100, split + blend / 2);
+      return `linear-gradient(105deg, ${first} 0 ${from.toFixed(1)}%, ${second} ${to.toFixed(1)}% 100%)`;
     }
     if (appearance.patternType === "marble") {
       return `conic-gradient(from 35deg at 55% 50%, ${first}, ${second}, ${third}, ${first})`;
@@ -509,7 +519,7 @@ export class FishRenderer {
         `linear-gradient(110deg, ${appearance.patternColor}, ${first})`,
       ].join(", ");
     }
-    return `linear-gradient(105deg, ${appearance.patternColor}, ${first}, ${second})`;
+    return `linear-gradient(105deg, ${appearance.patternColor} 0%, ${first} ${split.toFixed(1)}%, ${second} 100%)`;
   }
 
   private patternSize(appearance: FishAppearance): string {

@@ -8,6 +8,22 @@ import { clamp } from "./utils";
 
 const FALLBACK_BODY = "#4f8fd8";
 
+/**
+ * 1ノートあたりのリンク数が、この値で「振り切った」扱いになる。
+ *
+ * 旧実装は `clamp(linkCount / (noteCount * 2))` で、**平均2リンク/ノートで1.0に達していた**。
+ * 実測（MyBrain: 2,123ノート / 9,361リンク＝4.4リンク/ノート）では完全に飽和し、
+ * 現実的なヴォルトのほとんどが上限へ張り付いて、見た目がまったく動かなかった。
+ * 対数にして、小さなヴォルトから大きなヴォルトまで同じ幅で効くようにする。
+ */
+const LINKS_PER_NOTE_AT_FULL = 20;
+
+/**
+ * ノート数が、この値で「振り切った」扱いになる。
+ * 旧実装 `1 - exp(-noteCount / 180)` は**約830ノートで頭打ち**だった。
+ */
+const NOTE_COUNT_AT_FULL = 100000;
+
 export class AppearanceGenerator {
   generate(statistics: VaultStatistics): FishAppearance {
     const groups = this.visualGroups(statistics.groups);
@@ -18,6 +34,14 @@ export class AppearanceGenerator {
     const minorityRatio = patternGroups.reduce(
       (sum, group) => sum + group.ratio,
       0,
+    );
+    const perNote = statistics.linkCount / Math.max(1, statistics.noteCount);
+    const linkRichness = clamp(
+      Math.log10(1 + perNote) / Math.log10(1 + LINKS_PER_NOTE_AT_FULL),
+    );
+    const scale = clamp(
+      Math.log10(1 + statistics.noteCount) /
+        Math.log10(1 + NOTE_COUNT_AT_FULL),
     );
 
     const bodyColor = first?.color ?? FALLBACK_BODY;
@@ -33,12 +57,16 @@ export class AppearanceGenerator {
         0.78,
       ),
       patternType: this.patternType(groups, entropy),
-      boundarySoftness: clamp(0.25 + statistics.linkDensity * 0.75),
+      boundarySoftness: clamp(0.15 + linkRichness * 0.85),
       fragmentation: clamp(
         statistics.isolatedRatio * 0.8 + Math.max(0, groups.length - 3) * 0.06,
       ),
-      // 同じグループへ1ノート増えた場合も、飽和的な微細度として必ず小さく反映する。
-      structureDetail: clamp(1 - Math.exp(-statistics.noteCount / 180)),
+      structureDetail: scale,
+      primaryShare: clamp(first?.ratio ?? 1),
+      // リンクが豊かで、孤立ノートが少ないほど、ヒレをよく振る。
+      vitality: clamp(
+        0.15 + linkRichness * 0.55 + (1 - statistics.isolatedRatio) * 0.3,
+      ),
     };
   }
 

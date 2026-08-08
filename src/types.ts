@@ -38,6 +38,16 @@ export interface FishAppearance {
   boundarySoftness: number;
   fragmentation: number;
   structureDetail: number;
+  /**
+   * 上位2グループのうち第1グループが占める比率（0..1）。
+   * 模様の境目をどこへ置くかに使う。1に近いほど胴体色の面積が広い。
+   */
+  primaryShare: number;
+  /**
+   * 「元気さ」（0..1）。リンクの豊かさと、孤立していないノートの割合から決まる。
+   * ヒレを振る速さと振れ幅に使う。
+   */
+  vitality: number;
 }
 
 export interface GrowthRecord {
