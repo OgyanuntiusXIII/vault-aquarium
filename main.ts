@@ -8,7 +8,11 @@ import { GraphConfigImporter } from "./src/graph-config-importer";
 import { GrowthRecorder } from "./src/growth-recorder";
 import { VaultAquariumSettingTab } from "./src/settings-tab";
 import type { FishAppearance, VaultAquariumData } from "./src/types";
-import { lerpAppearance } from "./src/utils";
+import {
+  copyAppearance,
+  hasVisibleAppearanceChange,
+  lerpAppearance,
+} from "./src/utils";
 import { RuleBasedVaultAnalyzer } from "./src/vault-analyzer";
 
 const APPEARANCE_TIME_CONSTANT_MS = 6 * 60 * 60 * 1000;
@@ -28,10 +32,15 @@ export default class VaultAquariumPlugin extends Plugin {
   private readonly infoPopover = new FishInfoPopover();
   private analysisTimer: number | null = null;
   private saveInProgress = false;
+  /** 最後に data.json へ書いた外観。これと差が無いなら書かない。 */
+  private lastPersistedAppearance: FishAppearance | null = null;
+  /** 最後に解析した結果の指紋。ノート本文だけの編集では変わらない。 */
+  private lastAnalysisSignature = "";
 
   async onload(): Promise<void> {
     this.data = mergeData(await this.loadData());
     this.advanceAppearanceForClosedTime();
+    this.lastPersistedAppearance = copyAppearance(this.data.currentAppearance);
     this.analyzer = new RuleBasedVaultAnalyzer(this.app);
     this.graphConfigImporter = new GraphConfigImporter(this.app);
     await this.importGraphRulesForInitialSetup();
@@ -93,6 +102,16 @@ export default class VaultAquariumPlugin extends Plugin {
     const isInstallationRecord =
       this.data.latestStatistics === null && this.data.growthRecords.length === 0;
 
+    // ノート本文を編集しただけでは、ノート数もリンク数もグループ比率も変わらない。
+    // 解析するたびに書いていたのをやめ、構造が実際に動いたときだけ書く。
+    // analyzedAt は毎回変わるので指紋から外す。
+    const signature = JSON.stringify({
+      statistics: { ...statistics, analyzedAt: "" },
+      target,
+    });
+    const structureChanged = signature !== this.lastAnalysisSignature;
+    this.lastAnalysisSignature = signature;
+
     this.data.latestStatistics = statistics;
     this.data.targetAppearance = target;
     if (isInstallationRecord) {
@@ -106,6 +125,9 @@ export default class VaultAquariumPlugin extends Plugin {
     }
     this.renderer?.setTargetAppearance(target);
     await this.recordMonthlyGrowthIfDue();
+    // 構造が変わっていないなら書かない。月次記録が発生した場合は
+    // recordMonthlyGrowthIfDue の中で保存済み。未保存の差分は onunload で書かれる。
+    if (!structureChanged && !isInstallationRecord) return;
     await this.saveData(this.data);
   }
 
@@ -245,13 +267,23 @@ export default class VaultAquariumPlugin extends Plugin {
 
   private async persistRuntimeState(): Promise<void> {
     if (this.saveInProgress) return;
+    // 魚が止まっている間は外観も時間も進んでいないので、書くことが無い。
+    // ここで appearanceUpdatedAt を更新しないことで、隠していた時間も
+    // 次回起動時の「閉じていた時間ぶんの補間」に正しく含まれる。
+    if (!this.renderer?.isRunning()) return;
+    const appearance = this.renderer.getCurrentAppearance();
+    if (
+      this.lastPersistedAppearance &&
+      !hasVisibleAppearanceChange(this.lastPersistedAppearance, appearance)
+    ) {
+      return;
+    }
     this.saveInProgress = true;
     try {
-      if (this.renderer) {
-        this.data.currentAppearance = this.renderer.getCurrentAppearance();
-      }
+      this.data.currentAppearance = appearance;
       this.data.appearanceUpdatedAt = new Date().toISOString();
       await this.saveData(this.data);
+      this.lastPersistedAppearance = copyAppearance(appearance);
     } finally {
       this.saveInProgress = false;
     }

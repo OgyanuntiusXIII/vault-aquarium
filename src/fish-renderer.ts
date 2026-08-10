@@ -33,6 +33,17 @@ interface DragState {
 }
 
 const APPEARANCE_TIME_CONSTANT_MS = 6 * 60 * 60 * 1000;
+/**
+ * 外観をCSSへ書き戻す間隔。
+ * 時定数6時間の色変化を毎フレーム書き戻す意味はないので、1秒に1回へ間引く。
+ */
+const APPEARANCE_APPLY_INTERVAL_MS = 1000;
+/**
+ * prefers-reduced-motion のときの更新間隔。
+ * 泳がない・跳ねないので requestAnimationFrame は使わず、1秒間隔のタイマーで足りる。
+ */
+const REDUCED_MOTION_TICK_MS = 1000;
+const APPEARANCE_NOTIFY_INTERVAL_MS = 5000;
 const DRAG_THRESHOLD_PX = 5;
 /** dartTo() の既定の所要時間 */
 const DART_DURATION_MS = 720;
@@ -51,8 +62,28 @@ export class FishRenderer {
   private readonly actionMenuEl: HTMLDivElement;
   private readonly patternEls: HTMLDivElement[] = [];
   private animationFrame = 0;
+  private reducedMotionTimer = 0;
+  /** ループが回っているか。魚を隠している間は false。 */
+  private running = false;
+  /** 現在のドライバが requestAnimationFrame か（false なら間引きタイマー）。 */
+  private usingFrames = false;
+  /** ループを止めた時刻。再開時に、止まっていた分の外観変化を一度に進める。 */
+  private pausedAt = 0;
   private previousFrameAt = performance.now();
   private lastAppearanceNotificationAt = 0;
+  private lastAppearanceAppliedAt = 0;
+  // 毎フレームの getBoundingClientRect を避けるため、寸法はキャッシュして
+  // 設定変更・オーバーレイのリサイズ・メニュー開閉のときだけ測り直す。
+  private viewportWidth = window.innerWidth;
+  private viewportHeight = window.innerHeight;
+  private visualWidth = 0;
+  private visualHeight = 0;
+  private menuWidth = 0;
+  private menuHeight = 0;
+  private resizeObserver: ResizeObserver | null = null;
+  private readonly reducedMotionQuery = window.matchMedia(
+    "(prefers-reduced-motion: reduce)",
+  );
   private x = Math.max(24, window.innerWidth * 0.18);
   private baseY = Math.max(90, window.innerHeight * 0.62);
   private direction: 1 | -1 = 1;
@@ -124,13 +155,26 @@ export class FishRenderer {
       this.onHide();
     });
     document.addEventListener("pointerdown", this.handleOutsidePointer);
+    this.reducedMotionQuery.addEventListener(
+      "change",
+      this.handleReducedMotionChange,
+    );
+    this.resizeObserver = new ResizeObserver(this.handleOverlayResize);
+    this.resizeObserver.observe(this.overlayEl);
     this.applySettings(settings);
     this.applyAppearance(this.currentAppearance);
-    this.animationFrame = requestAnimationFrame(this.tick);
+    this.syncLoop();
   }
 
   destroy(): void {
-    cancelAnimationFrame(this.animationFrame);
+    this.clearDriver();
+    this.running = false;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.reducedMotionQuery.removeEventListener(
+      "change",
+      this.handleReducedMotionChange,
+    );
     this.fishButtonEl.removeEventListener("pointerdown", this.handlePointerDown);
     this.fishButtonEl.removeEventListener("pointermove", this.handlePointerMove);
     this.fishButtonEl.removeEventListener("pointerup", this.handlePointerUp);
@@ -142,8 +186,12 @@ export class FishRenderer {
 
   applySettings(settings: VaultAquariumSettings): void {
     this.settings = settings;
+    this.measureViewport();
     const { width: viewportWidth } = this.getViewportSize();
     const size = Math.min(settings.fishSize, viewportWidth * 0.72);
+    // 毎フレームの実測をやめたので、ここで決めた寸法をそのままキャッシュする。
+    this.visualWidth = size;
+    this.visualHeight = size * (1316 / 1753);
     this.visualEl.style.width = `${size}px`;
     this.visualEl.style.height = `${size * (1316 / 1753)}px`;
     this.canvasEl.style.width = `${size * CANVAS_TO_CROP_WIDTH}px`;
@@ -171,11 +219,17 @@ export class FishRenderer {
 
   setCurrentAppearance(appearance: FishAppearance): void {
     this.currentAppearance = copyAppearance(appearance);
+    this.lastAppearanceAppliedAt = performance.now();
     this.applyAppearance(this.currentAppearance);
   }
 
   getCurrentAppearance(): FishAppearance {
     return copyAppearance(this.currentAppearance);
+  }
+
+  /** ループが回っているか。保存側が「時間が進んだか」を判断するために使う。 */
+  isRunning(): boolean {
+    return this.running;
   }
 
   private updateDisplay(): void {
@@ -184,6 +238,99 @@ export class FishRenderer {
       "is-hidden",
       !this.settings.showFish || !this.visible,
     );
+    this.syncLoop();
+  }
+
+  /** 魚が画面に出ているか。隠している間はループを回す必要がない。 */
+  private isActive(): boolean {
+    return this.settings.showFish && this.visible;
+  }
+
+  /**
+   * requestAnimationFrame が要るか。
+   * 通常時は要る。reduced-motion では泳がないので、ドラッグ中とダート中だけ要る。
+   */
+  private wantsAnimationFrame(): boolean {
+    if (!this.reducedMotionQuery.matches) return true;
+    return this.dragState?.moved === true || this.dartMotion !== null;
+  }
+
+  /** 表示状態と動きの要否から、ループの起動・停止・ドライバ切り替えを行う。 */
+  private syncLoop(): void {
+    if (this.isActive()) this.startLoop();
+    else this.stopLoop();
+  }
+
+  private startLoop(): void {
+    const useFrames = this.wantsAnimationFrame();
+    if (this.running && this.usingFrames === useFrames) return;
+    const wasRunning = this.running;
+    this.clearDriver();
+    if (!wasRunning) {
+      this.measureViewport();
+      this.advanceForPausedTime();
+    }
+    this.running = true;
+    this.usingFrames = useFrames;
+    this.previousFrameAt = performance.now();
+    if (useFrames) {
+      this.animationFrame = requestAnimationFrame(this.tick);
+    } else {
+      this.reducedMotionTimer = window.setInterval(
+        this.intervalTick,
+        REDUCED_MOTION_TICK_MS,
+      );
+    }
+  }
+
+  private stopLoop(): void {
+    if (!this.running) return;
+    this.clearDriver();
+    this.running = false;
+    this.pausedAt = Date.now();
+    // 停止時点の姿を一度だけ通知し、保存側が取りこぼさないようにする。
+    this.onAppearanceChanged(copyAppearance(this.currentAppearance));
+  }
+
+  private clearDriver(): void {
+    if (this.animationFrame) {
+      cancelAnimationFrame(this.animationFrame);
+      this.animationFrame = 0;
+    }
+    if (this.reducedMotionTimer) {
+      window.clearInterval(this.reducedMotionTimer);
+      this.reducedMotionTimer = 0;
+    }
+  }
+
+  /** 隠している間も時間は流れているので、再表示時に止まっていた分を一度に進める。 */
+  private advanceForPausedTime(): void {
+    if (!this.pausedAt) return;
+    const elapsed = Math.max(0, Date.now() - this.pausedAt);
+    this.pausedAt = 0;
+    if (elapsed < 1000) return;
+    const blend = 1 - Math.exp(-elapsed / APPEARANCE_TIME_CONSTANT_MS);
+    this.currentAppearance = lerpAppearance(
+      this.currentAppearance,
+      this.targetAppearance,
+      blend,
+    );
+    this.applyAppearance(this.currentAppearance);
+    this.onAppearanceChanged(copyAppearance(this.currentAppearance));
+  }
+
+  private readonly handleReducedMotionChange = (): void => {
+    this.syncLoop();
+  };
+
+  private readonly handleOverlayResize = (): void => {
+    // ウィンドウやペインの大きさが変わったときだけ測り直す。
+    this.applySettings(this.settings);
+  };
+
+  private measureViewport(): void {
+    this.viewportWidth = this.overlayEl.clientWidth || window.innerWidth;
+    this.viewportHeight = this.overlayEl.clientHeight || window.innerHeight;
   }
 
   private readonly handleOutsidePointer = (event: PointerEvent): void => {
@@ -224,11 +371,13 @@ export class FishRenderer {
       this.setActionOpen(false);
       this.onDartStart();
       this.fishButtonEl.addClass("is-dragging");
+      // reduced-motion で間引きタイマーに落ちていても、ドラッグ中だけは毎フレーム追従させる。
+      this.syncLoop();
     }
     if (!drag.moved) return;
 
-    const width = this.visualEl.getBoundingClientRect().width;
-    const height = this.visualEl.getBoundingClientRect().height;
+    const width = this.visualWidth;
+    const height = this.visualHeight;
     const { width: viewportWidth, height: viewportHeight } =
       this.getViewportSize();
     this.x = clamp(drag.startX + deltaX, 16, viewportWidth - width - 16);
@@ -255,6 +404,7 @@ export class FishRenderer {
     this.fishButtonEl.removeClass("is-dragging");
     // ドラッグしていなければクリック。その場でメニューを開閉する。
     if (!drag.moved) this.setActionOpen(!this.actionOpen);
+    this.syncLoop();
     event.preventDefault();
   };
 
@@ -262,6 +412,7 @@ export class FishRenderer {
     if (this.dragState?.pointerId !== event.pointerId) return;
     this.dragState = null;
     this.fishButtonEl.removeClass("is-dragging");
+    this.syncLoop();
   };
 
   private readonly handleClick = (event: MouseEvent): void => {
@@ -275,6 +426,12 @@ export class FishRenderer {
     this.actionMenuEl.toggleClass("is-open", open);
     this.actionMenuEl.setAttribute("aria-hidden", open ? "false" : "true");
     this.fishButtonEl.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      // メニューの寸法は開いた瞬間に一度だけ測る。中身は固定なので毎フレーム測る必要がない。
+      const rect = this.actionMenuEl.getBoundingClientRect();
+      this.menuWidth = rect.width;
+      this.menuHeight = rect.height;
+    }
   }
 
   /**
@@ -291,7 +448,8 @@ export class FishRenderer {
     if (this.dartMotion) return;
     this.setActionOpen(false);
     this.onDartStart();
-    const { width: size, height } = this.visualEl.getBoundingClientRect();
+    const size = this.visualWidth;
+    const height = this.visualHeight;
     const { width: viewportWidth, height: viewportHeight } =
       this.getViewportSize();
     const clampedX = clamp(targetX, 16, Math.max(16, viewportWidth - size - 16));
@@ -301,6 +459,13 @@ export class FishRenderer {
       Math.max(72, viewportHeight - height - 24),
     );
     this.direction = clampedX > this.x ? 1 : -1;
+    if (this.reducedMotionQuery.matches) {
+      // 動きを減らす設定では泳いで見せず、その位置へ即座に移す。
+      this.x = clampedX;
+      this.baseY = clampedY;
+      this.moveFish(performance.now(), 0);
+      return;
+    }
     this.dartMotion = {
       startedAt: performance.now(),
       duration: Math.max(1, durationMs),
@@ -310,6 +475,7 @@ export class FishRenderer {
       targetY: clampedY,
     };
     this.fishButtonEl.addClass("is-darting");
+    this.syncLoop();
   }
 
   private buildLayers(assets: FishAssetUrls): void {
@@ -372,9 +538,26 @@ export class FishRenderer {
   }
 
   private readonly tick = (now: number): void => {
-    const deltaMs = Math.min(100, Math.max(0, now - this.previousFrameAt));
+    this.animationFrame = 0;
+    this.step(now);
+    // step の中でドライバが切り替わっていない場合だけ次のフレームを予約する。
+    if (this.running && this.usingFrames && this.animationFrame === 0) {
+      this.animationFrame = requestAnimationFrame(this.tick);
+    }
+  };
+
+  private readonly intervalTick = (): void => {
+    this.step(performance.now());
+  };
+
+  private step(now: number): void {
+    const deltaMs = Math.min(
+      REDUCED_MOTION_TICK_MS * 2,
+      Math.max(0, now - this.previousFrameAt),
+    );
     this.previousFrameAt = now;
-    this.moveFish(now, deltaMs);
+    // 泳ぎは従来どおり100msで頭打ちにする。バックグラウンド復帰で一気に飛ばさないため。
+    this.moveFish(now, Math.min(100, deltaMs));
 
     const blend = 1 - Math.exp(-deltaMs / APPEARANCE_TIME_CONSTANT_MS);
     this.currentAppearance = lerpAppearance(
@@ -382,23 +565,29 @@ export class FishRenderer {
       this.targetAppearance,
       blend,
     );
-    this.applyAppearance(this.currentAppearance);
+    // 6時間かけて変わる色を毎フレーム書き戻す必要はない。
+    if (now - this.lastAppearanceAppliedAt >= APPEARANCE_APPLY_INTERVAL_MS) {
+      this.lastAppearanceAppliedAt = now;
+      this.applyAppearance(this.currentAppearance);
+    }
 
-    if (now - this.lastAppearanceNotificationAt >= 5000) {
+    if (now - this.lastAppearanceNotificationAt >= APPEARANCE_NOTIFY_INTERVAL_MS) {
       this.lastAppearanceNotificationAt = now;
       this.onAppearanceChanged(copyAppearance(this.currentAppearance));
     }
-    this.animationFrame = requestAnimationFrame(this.tick);
-  };
+  }
 
   private moveFish(now: number, deltaMs: number): void {
-    const size = this.visualEl.getBoundingClientRect().width;
+    // 寸法はキャッシュ済み。ここでレイアウトを読むと毎フレーム再計算が走る。
+    const size = this.visualWidth;
+    const height = this.visualHeight;
     const { width: viewportWidth, height: viewportHeight } =
       this.getViewportSize();
     const minimumX = 16;
     const maximumX = Math.max(minimumX, viewportWidth - size - 16);
-    const height = this.visualEl.getBoundingClientRect().height;
     const maxY = Math.max(72, viewportHeight - height - 24);
+    // 動きを減らす設定では、泳ぎも上下運動も行わない（CSSのヒレ停止と揃える）。
+    const motionAllowed = !this.reducedMotionQuery.matches;
     if (this.dartMotion) {
       const progress = clamp(
         (now - this.dartMotion.startedAt) / this.dartMotion.duration,
@@ -415,8 +604,10 @@ export class FishRenderer {
         this.baseY = this.dartMotion.targetY;
         this.dartMotion = null;
         this.fishButtonEl.removeClass("is-darting");
+        // ダートが終わったら、必要に応じて間引きタイマーへ戻す。
+        this.syncLoop();
       }
-    } else if (!this.dragState?.moved) {
+    } else if (motionAllowed && !this.dragState?.moved) {
       this.x += this.direction * this.settings.swimSpeed * (deltaMs / 1000);
       if (this.x >= maximumX) {
         this.x = maximumX;
@@ -430,14 +621,14 @@ export class FishRenderer {
       this.x = clamp(this.x, minimumX, maximumX);
       this.baseY = clamp(this.baseY, 72, maxY);
     }
-    const bob = Math.sin(now / 2200) * 7;
+    const bob = motionAllowed ? Math.sin(now / 2200) * 7 : 0;
     const renderedY = this.baseY + bob;
     this.fishButtonEl.style.transform = `translate3d(${this.x}px, ${renderedY}px, 0)`;
     // 元絵は左向き。進行方向に合わせて反転する。
     this.visualEl.style.transform = `scaleX(${this.direction === -1 ? 1 : -1})`;
     if (this.actionOpen) {
-      const menuWidth = this.actionMenuEl.getBoundingClientRect().width;
-      const menuHeight = this.actionMenuEl.getBoundingClientRect().height;
+      const menuWidth = this.menuWidth;
+      const menuHeight = this.menuHeight;
       const menuX = clamp(
         this.x + size / 2 - menuWidth / 2,
         8,
@@ -453,10 +644,8 @@ export class FishRenderer {
   }
 
   private getViewportSize(): { width: number; height: number } {
-    return {
-      width: this.overlayEl.clientWidth || window.innerWidth,
-      height: this.overlayEl.clientHeight || window.innerHeight,
-    };
+    // 実測は measureViewport() のときだけ。ここではキャッシュを返す。
+    return { width: this.viewportWidth, height: this.viewportHeight };
   }
 
   private applyAppearance(appearance: FishAppearance): void {

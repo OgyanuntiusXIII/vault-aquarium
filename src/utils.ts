@@ -98,6 +98,40 @@ export function lerpAppearance(
   return result;
 }
 
+/**
+ * 保存する価値があるだけ外観が動いたか。
+ *
+ * 色は6時間の時定数でじわじわ動くため、浮動小数点の微差では毎回差分が出てしまう。
+ * 実際に描画へ出るのは 1/255 刻みの整数色なので、そこに届かない変化は「変わっていない」と扱う。
+ * 書かなかった場合も appearanceUpdatedAt が古いまま残るため、次回起動時の
+ * 経過時間ぶんの補間で正しい位置へ追いつく。取りこぼしにはならない。
+ */
+export function hasVisibleAppearanceChange(
+  before: FishAppearance,
+  after: FishAppearance,
+): boolean {
+  if (before.patternType !== after.patternType) return true;
+  if (before.accentColors.length !== after.accentColors.length) return true;
+  const colorMoved = (a: string, b: string): boolean => colorDistance(a, b) >= 1;
+  if (colorMoved(before.bodyColor, after.bodyColor)) return true;
+  if (colorMoved(before.finColor, after.finColor)) return true;
+  if (colorMoved(before.patternColor, after.patternColor)) return true;
+  for (let index = 0; index < before.accentColors.length; index += 1) {
+    if (colorMoved(before.accentColors[index], after.accentColors[index])) {
+      return true;
+    }
+  }
+  const numberMoved = (a: number, b: number): boolean => Math.abs(a - b) >= 0.005;
+  return (
+    numberMoved(before.patternAmount, after.patternAmount) ||
+    numberMoved(before.boundarySoftness, after.boundarySoftness) ||
+    numberMoved(before.fragmentation, after.fragmentation) ||
+    numberMoved(before.structureDetail, after.structureDetail) ||
+    numberMoved(before.primaryShare, after.primaryShare) ||
+    numberMoved(before.vitality, after.vitality)
+  );
+}
+
 export function copyAppearance(appearance: FishAppearance): FishAppearance {
   return {
     ...appearance,
