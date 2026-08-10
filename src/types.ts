@@ -6,6 +6,14 @@ export interface GraphColorRule {
   query: string;
   color: string;
   enabled: boolean;
+  /**
+   * 魚の母集団から外す。グラフビューの色分けはそのまま残し、
+   * 魚の統計・色・比率の計算からだけ対象外にする。
+   *
+   * グラフでは「大量にあるものを沈めるための色」が、魚では逆に
+   * 上位2グループを占領してしまうため、そこを切り離すための設定。
+   */
+  excludedFromFish?: boolean;
 }
 
 export interface GroupShare {
@@ -20,12 +28,17 @@ export interface GroupShare {
 
 export interface VaultStatistics {
   analyzedAt: string;
+  /** 母集団のノート数。除外ルールに一致したノートは含まない。 */
   noteCount: number;
   linkCount: number;
   linkDensity: number;
   isolatedNoteCount: number;
   isolatedRatio: number;
   groups: GroupShare[];
+  /** 母集団から外したノート数。過去の記録には無いので任意。 */
+  excludedNoteCount?: number;
+  /** 除外したルールの内訳。設定画面での確認用で、色決定には使わない。 */
+  excludedGroups?: GroupShare[];
 }
 
 export interface FishAppearance {

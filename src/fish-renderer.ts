@@ -87,7 +87,6 @@ export class FishRenderer {
   private x = Math.max(24, window.innerWidth * 0.18);
   private baseY = Math.max(90, window.innerHeight * 0.62);
   private direction: 1 | -1 = 1;
-  private visible = true;
   private actionOpen = false;
   private dartMotion: DartMotion | null = null;
   private dragState: DragState | null = null;
@@ -208,11 +207,6 @@ export class FishRenderer {
     this.updateDisplay();
   }
 
-  setContextVisible(visible: boolean): void {
-    this.visible = visible;
-    this.updateDisplay();
-  }
-
   setTargetAppearance(appearance: FishAppearance): void {
     this.targetAppearance = copyAppearance(appearance);
   }
@@ -233,17 +227,20 @@ export class FishRenderer {
   }
 
   private updateDisplay(): void {
-    if (!this.settings.showFish || !this.visible) this.setActionOpen(false);
-    this.overlayEl.toggleClass(
-      "is-hidden",
-      !this.settings.showFish || !this.visible,
-    );
+    if (!this.settings.showFish) this.setActionOpen(false);
+    this.overlayEl.toggleClass("is-hidden", !this.settings.showFish);
     this.syncLoop();
   }
 
-  /** 魚が画面に出ているか。隠している間はループを回す必要がない。 */
+  /**
+   * 魚が画面に出ているか。隠している間はループを回す必要がない。
+   *
+   * かつては「Markdownエディタを開いているときだけ表示」用の `visible` があったが、
+   * フォーカス関連の不具合修正で呼び出しが外され、常に true のまま残っていた。
+   * READMEにだけ残っていた仕様なので、フラグごと削除して常時表示へ揃えた。
+   */
   private isActive(): boolean {
-    return this.settings.showFish && this.visible;
+    return this.settings.showFish;
   }
 
   /**

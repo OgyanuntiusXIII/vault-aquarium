@@ -20,7 +20,7 @@ export class VaultAquariumSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("魚を表示する")
-      .setDesc("Markdownノートを開いているとき、ベタを重ねて表示します。")
+      .setDesc("画面にベタを重ねて表示します。隠している間は描画も解析も止まります。")
       .addToggle((toggle) =>
         toggle.setValue(settings.showFish).onChange(async (value) => {
           settings.showFish = value;
@@ -82,7 +82,11 @@ export class VaultAquariumSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("グラフ連動ルール").setHeading();
     containerEl.createEl("p", {
       cls: "setting-item-description",
-      text: "上のルールほど優先され、ノートは最初に一致した1グループへ入ります。対応クエリ: path:、tag:、file:、extension:、先頭の - による除外。",
+      text: "上のルールほど優先され、ノートは最初に一致した1グループへ入ります。対応クエリ: path:、tag:、file:、extension:、空白区切りのAND、OR、先頭の - による除外。",
+    });
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "「魚から除外」を入れたルールは、グラフビューの色分けは残したまま、魚の統計だけから外れます。1つのフォルダがヴォルトの大半を占めていると、その色が上位2グループを占領して魚が変化しなくなるため、そこを切り離すための設定です。",
     });
 
     new Setting(containerEl)
@@ -150,6 +154,27 @@ export class VaultAquariumSettingTab extends PluginSettingTab {
       );
   }
 
+  /**
+   * そのルールが今いくつのノートに当たっているかを言葉にする。
+   * 0件のまま気づけないと、クエリを間違えていても分からないため。
+   */
+  private matchSummary(rule: GraphColorRule): string {
+    const statistics = this.aquariumPlugin.data.latestStatistics;
+    if (!statistics) return "未解析";
+    if (rule.excludedFromFish) {
+      const group = (statistics.excludedGroups ?? []).find(
+        (candidate) => candidate.id === rule.id,
+      );
+      return `${group?.count ?? 0}件・魚から除外中`;
+    }
+    const group = statistics.groups.find(
+      (candidate) => candidate.id === rule.id,
+    );
+    const count = group?.count ?? 0;
+    if (count === 0) return "0件（このクエリに一致するノートがありません）";
+    return `${count}件・母集団の${Math.round((group?.ratio ?? 0) * 100)}%`;
+  }
+
   private renderRule(
     parent: HTMLElement,
     rule: GraphColorRule,
@@ -158,11 +183,23 @@ export class VaultAquariumSettingTab extends PluginSettingTab {
     const settings = this.aquariumPlugin.data.settings;
     const setting = new Setting(parent)
       .setName(`${index + 1}. ${rule.name}${rule.enabled ? "" : "（無効）"}`)
-      .setDesc(rule.query);
+      .setDesc(`${rule.query}　—　${this.matchSummary(rule)}`);
     const swatch = setting.nameEl.createSpan({
       cls: "vault-aquarium-rule-swatch",
     });
     swatch.style.backgroundColor = rule.color;
+
+    setting.addToggle((toggle) =>
+      toggle
+        .setTooltip("魚の母集団から除外する")
+        .setValue(rule.excludedFromFish === true)
+        .onChange(async (value) => {
+          rule.excludedFromFish = value;
+          await this.aquariumPlugin.saveSettings();
+          await this.aquariumPlugin.reanalyzeNow();
+          this.display();
+        }),
+    );
 
     setting.addExtraButton((button) =>
       button

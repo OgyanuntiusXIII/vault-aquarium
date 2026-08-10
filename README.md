@@ -7,9 +7,11 @@ Vault Aquarium adds one gently swimming betta fish to Obsidian. Its body, fins, 
 - Shows one animated betta fish over the Obsidian workspace.
 - Uses the leading graph color groups for the fish body, fins, and patterns.
 - Smoothly interpolates appearance changes instead of switching colors immediately.
-- Supports clicking, quick swimming, dragging, hiding, and a status popover.
+- Opens a status and hide menu where you click, and lets you drag the fish anywhere.
 - Saves local monthly growth records with note, link, and color-group statistics.
 - Provides Japanese settings for size, speed, opacity, visibility, and graph rules.
+- Lets you exclude a rule from the fish while keeping it in the graph view, so a folder holding most of your vault cannot monopolise the two colors the fish uses.
+- Stops the render loop and the periodic saves while the fish is hidden, and honours `prefers-reduced-motion` by holding the fish still.
 
 ## Privacy
 
@@ -33,10 +35,12 @@ Restart Obsidian, then enable **Vault Aquarium** under Community plugins.
 
 Vault Aquariumは、ヴォルトの色グループ構成を一匹のベタの姿に反映するObsidianプラグインです。魚は画面上をゆっくり泳ぎ、ノートやリンクの変化に合わせて体色・ヒレ色・模様が少しずつ変化します。
 
-- 魚をクリックすると素早く泳ぎ、ステータス・非表示メニューを開きます。
+- 魚をクリックすると、その場でステータス・非表示メニューが開きます。
 - ドラッグで好きな位置へ移動できます。
 - ノート本文の意味解析や外部送信は行いません。
 - グラフ色グループを公開APIから直接取得できないため、`.obsidian/graph.json`の読み取りと手動ルールを併用します。
+- ルールごとに「魚から除外」を設定できます。グラフの色分けは残したまま、魚の統計からだけ外れます。ヴォルトの大半を占めるフォルダが上位2色を占領してしまうときに使ってください。
+- 魚を隠している間は描画ループと定期保存が止まります。`prefers-reduced-motion` が有効な環境では、ヒレも遊泳も停止します。
 
 ## Development
 

@@ -139,6 +139,50 @@ export function copyAppearance(appearance: FishAppearance): FishAppearance {
   };
 }
 
+/**
+ * Obsidian検索のサブセットをトークンへ分解する。
+ * `path:` などのキー付き、引用符つき、先頭 `-` の否定に対応する。
+ */
+export function tokenizeQuery(query: string): string[] {
+  return (
+    query.match(
+      /-?(?:(?:path|tag|file|extension):(?:"[^"]*"|'[^']*'|[^\s]+)|"[^"]*"|'[^']*'|[^\s]+)/gi,
+    ) ?? []
+  );
+}
+
+/**
+ * クエリから人が読めるグループ名を作る。
+ *
+ * 旧実装は `^(?:path|tag|...):(?:"..."|'...'|(.+))$` の `(.+)` が2つ目以降の
+ * トークンまで飲み込み、`path:アイデア path:企画書` から
+ * 「アイデア path:企画書」という名前を作っていた。
+ */
+export function groupNameFromQuery(query: string): string {
+  const compact = query.trim().replace(/\s+/g, " ");
+  if (!compact) return "グループ";
+  const labels = tokenizeQuery(compact)
+    .filter((token) => !token.startsWith("-") && !/^or$/i.test(token))
+    .map((token) => {
+      const separator = token.indexOf(":");
+      const value = separator >= 0 ? token.slice(separator + 1) : token;
+      return value
+        .replace(/^["']|["']$/g, "")
+        .replace(/^#/, "")
+        .trim();
+    })
+    .filter((value) => value.length > 0);
+  const unique = [...new Set(labels)];
+  if (unique.length === 0) return compact;
+  const head = unique.slice(0, 3).join(" / ");
+  return unique.length > 3 ? `${head} ほか` : head;
+}
+
+/** 名前がクエリ断片を含んでしまっている（旧 nameFromQuery の壊れた出力）か。 */
+export function isBrokenGroupName(name: string): boolean {
+  return /(?:^|\s)(?:path|tag|file|extension):/i.test(name);
+}
+
 export function formatPercent(value: number): string {
   return `${Math.round(value * 100)}%`;
 }

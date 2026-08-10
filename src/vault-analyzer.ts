@@ -4,11 +4,14 @@ import type {
   GroupShare,
   VaultStatistics,
 } from "./types";
-import { clamp } from "./utils";
+import { clamp, tokenizeQuery } from "./utils";
 
 const OTHER_GROUP_ID = "vault-aquarium-other";
 
 interface NoteContext {
+  /** ヴォルト上の実パス。resolvedLinks と突き合わせるのは必ずこちら。 */
+  rawPath: string;
+  /** 判定用に小文字化したパス。表示やリンク照合には使わない。 */
   path: string;
   basename: string;
   tags: Set<string>;
@@ -27,20 +30,32 @@ export class RuleBasedVaultAnalyzer implements VaultStructureAnalyzer {
 
   analyze(rules: GraphColorRule[]): VaultStatistics {
     const files = this.app.vault.getMarkdownFiles();
-    const contexts = files.map((file) => this.createContext(file));
-    const activeRules = rules.filter((rule) => rule.enabled);
+    const allContexts = files.map((file) => this.createContext(file));
+    const enabledRules = rules.filter((rule) => rule.enabled);
+    // 除外ルールも含めて、従来どおり「上から見て最初に一致した1つ」へ所属させる。
+    // 所属先が除外ルールだったノートだけを母集団から抜く。
+    const includedRules = enabledRules.filter((rule) => !rule.excludedFromFish);
+    const excludedRules = enabledRules.filter((rule) => rule.excludedFromFish);
     const counts = new Map<string, number>();
+    const contexts: NoteContext[] = [];
+    let excludedNoteCount = 0;
 
-    for (const context of contexts) {
-      const matchedRule = activeRules.find((rule) =>
+    for (const context of allContexts) {
+      const matchedRule = enabledRules.find((rule) =>
         this.matches(context, rule.query),
       );
+      if (matchedRule?.excludedFromFish) {
+        excludedNoteCount += 1;
+        counts.set(matchedRule.id, (counts.get(matchedRule.id) ?? 0) + 1);
+        continue;
+      }
+      contexts.push(context);
       const id = matchedRule?.id ?? OTHER_GROUP_ID;
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
 
     const noteCount = contexts.length;
-    const groups: GroupShare[] = activeRules.map((rule) => ({
+    const toGroup = (rule: GraphColorRule): GroupShare => ({
       id: rule.id,
       name: rule.name,
       color: rule.color,
@@ -48,6 +63,14 @@ export class RuleBasedVaultAnalyzer implements VaultStructureAnalyzer {
       ratio: noteCount ? (counts.get(rule.id) ?? 0) / noteCount : 0,
       query: rule.query,
       isFallback: false,
+    });
+    const groups: GroupShare[] = includedRules.map(toGroup);
+    const excludedGroups: GroupShare[] = excludedRules.map((rule) => ({
+      ...toGroup(rule),
+      // 除外グループの比率は母集団に対してではなく、除外した中での割合で持つ。
+      ratio: excludedNoteCount
+        ? (counts.get(rule.id) ?? 0) / excludedNoteCount
+        : 0,
     }));
 
     const otherCount = counts.get(OTHER_GROUP_ID) ?? 0;
@@ -64,20 +87,28 @@ export class RuleBasedVaultAnalyzer implements VaultStructureAnalyzer {
     }
 
     groups.sort((a, b) => b.count - a.count);
+    excludedGroups.sort((a, b) => b.count - a.count);
+
+    // 母集団のパス集合。除外したノートを行き先にも出発点にも数えないため、実パスで持つ。
+    const population = new Set(contexts.map((context) => context.rawPath));
     const resolvedLinks = this.app.metadataCache.resolvedLinks;
     let linkCount = 0;
     const connectedPaths = new Set<string>();
     for (const [source, targets] of Object.entries(resolvedLinks)) {
-      const targetEntries = Object.entries(targets);
-      if (targetEntries.length > 0) connectedPaths.add(source);
-      for (const [target, count] of targetEntries) {
+      if (!population.has(source)) continue;
+      for (const [target, count] of Object.entries(targets)) {
+        if (!population.has(target)) continue;
         linkCount += count;
+        connectedPaths.add(source);
         connectedPaths.add(target);
       }
     }
 
+    // resolvedLinks のキーはヴォルト上の実パス。
+    // 以前はここで小文字化したパスと突き合わせていたため、
+    // 大文字を含むパス（Clippings/ など）が丸ごと「孤立」に数えられていた。
     const isolatedNoteCount = contexts.filter(
-      ({ path }) => !connectedPaths.has(path),
+      ({ rawPath }) => !connectedPaths.has(rawPath),
     ).length;
 
     return {
@@ -89,12 +120,15 @@ export class RuleBasedVaultAnalyzer implements VaultStructureAnalyzer {
       isolatedNoteCount,
       isolatedRatio: noteCount ? isolatedNoteCount / noteCount : 0,
       groups,
+      excludedNoteCount,
+      excludedGroups,
     };
   }
 
   private createContext(file: TFile): NoteContext {
     const cache = this.app.metadataCache.getFileCache(file);
     return {
+      rawPath: file.path,
       path: file.path.toLocaleLowerCase("ja-JP"),
       basename: file.basename.toLocaleLowerCase("ja-JP"),
       tags: new Set(
@@ -108,12 +142,28 @@ export class RuleBasedVaultAnalyzer implements VaultStructureAnalyzer {
   private matches(context: NoteContext, query: string): boolean {
     const tokens = this.tokenize(query);
     if (tokens.length === 0) return false;
-    return tokens.every((rawToken) => {
-      const negated = rawToken.startsWith("-");
-      const token = negated ? rawToken.slice(1) : rawToken;
-      const matched = this.matchesToken(context, token);
-      return negated ? !matched : matched;
-    });
+
+    // Obsidianの検索と同じく、空白区切りはAND、`OR` で区切ったブロックはOR。
+    // OR が無ければ従来どおり全トークンのANDになる。
+    const orBlocks: string[][] = [[]];
+    for (const token of tokens) {
+      if (/^or$/i.test(token)) {
+        orBlocks.push([]);
+        continue;
+      }
+      orBlocks[orBlocks.length - 1].push(token);
+    }
+    const blocks = orBlocks.filter((block) => block.length > 0);
+    if (blocks.length === 0) return false;
+
+    return blocks.some((block) =>
+      block.every((rawToken) => {
+        const negated = rawToken.startsWith("-");
+        const token = negated ? rawToken.slice(1) : rawToken;
+        const matched = this.matchesToken(context, token);
+        return negated ? !matched : matched;
+      }),
+    );
   }
 
   private matchesToken(context: NoteContext, token: string): boolean {
@@ -146,10 +196,6 @@ export class RuleBasedVaultAnalyzer implements VaultStructureAnalyzer {
   }
 
   private tokenize(query: string): string[] {
-    return (
-      query.match(
-        /-?(?:(?:path|tag|file|extension):(?:"[^"]*"|'[^']*'|[^\s]+)|"[^"]*"|'[^']*'|[^\s]+)/gi,
-      ) ?? []
-    );
+    return tokenizeQuery(query);
   }
 }

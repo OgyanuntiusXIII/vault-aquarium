@@ -3,6 +3,7 @@ import type {
   VaultAquariumData,
   VaultAquariumSettings,
 } from "./types";
+import { groupNameFromQuery, isBrokenGroupName } from "./utils";
 
 export const DEFAULT_APPEARANCE: FishAppearance = {
   bodyColor: "#4f8fd8",
@@ -30,7 +31,7 @@ export const DEFAULT_SETTINGS: VaultAquariumSettings = {
 export function createDefaultData(now = new Date()): VaultAquariumData {
   const iso = now.toISOString();
   return {
-    dataVersion: 8,
+    dataVersion: 9,
     settings: structuredClone(DEFAULT_SETTINGS),
     installedAt: iso,
     currentAppearance: structuredClone(DEFAULT_APPEARANCE),
@@ -100,6 +101,15 @@ export function mergeData(
     };
     merged.appearanceUpdatedAt = new Date().toISOString();
   }
-  merged.dataVersion = 8;
+  // 旧 nameFromQuery が作った壊れたグループ名（"アイデア path:企画書" など）を、
+  // 取り込み直しを待たずに一度だけ作り直す。クエリ自体には触らない。
+  if (savedDataVersion < 9) {
+    merged.settings.rules = merged.settings.rules.map((rule) =>
+      isBrokenGroupName(rule.name)
+        ? { ...rule, name: groupNameFromQuery(rule.query) }
+        : rule,
+    );
+  }
+  merged.dataVersion = 9;
   return merged;
 }

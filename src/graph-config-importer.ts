@@ -1,5 +1,6 @@
 import { App, normalizePath } from "obsidian";
 import type { GraphColorRule } from "./types";
+import { groupNameFromQuery } from "./utils";
 
 interface StoredGraphColorGroup {
   query?: unknown;
@@ -31,7 +32,7 @@ export class GraphConfigImporter {
       return [
         {
           id: `graph-color-${index}-${this.hash(query)}`,
-          name: this.nameFromQuery(query),
+          name: groupNameFromQuery(query),
           query,
           color,
           enabled: true,
@@ -66,15 +67,6 @@ export class GraphConfigImporter {
     }
     const rgb = Math.trunc(value.rgb) & 0xffffff;
     return `#${rgb.toString(16).padStart(6, "0")}`;
-  }
-
-  private nameFromQuery(query: string): string {
-    const compact = query.trim().replace(/\s+/g, " ");
-    const singleRule = compact.match(
-      /^(?:path|tag|file|extension):(?:"([^"]+)"|'([^']+)'|(.+))$/i,
-    );
-    const derived = singleRule?.[1] ?? singleRule?.[2] ?? singleRule?.[3];
-    return derived?.trim().replace(/^#/, "") || compact;
   }
 
   private hash(value: string): string {

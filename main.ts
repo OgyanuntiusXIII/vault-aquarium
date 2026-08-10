@@ -133,11 +133,24 @@ export default class VaultAquariumPlugin extends Plugin {
 
   async importGraphColorGroups(): Promise<boolean> {
     try {
-      const rules = await this.graphConfigImporter.loadRules();
-      if (rules.length === 0) {
+      const imported = await this.graphConfigImporter.loadRules();
+      if (imported.length === 0) {
         new Notice("ヴォルト水槽: グラフの色グループが見つかりませんでした");
         return false;
       }
+      // 取り込みはルール一覧を丸ごと入れ替えるので、
+      // ユーザーが付けた「魚から除外」だけは同じクエリのものから引き継ぐ。
+      const previousExclusions = new Map(
+        this.data.settings.rules.map((rule) => [
+          rule.query,
+          rule.excludedFromFish === true,
+        ]),
+      );
+      const rules = imported.map((rule) =>
+        previousExclusions.get(rule.query)
+          ? { ...rule, excludedFromFish: true }
+          : rule,
+      );
       this.data.settings.rules = rules;
       await this.reanalyzeNow();
       // ルールの明示的な再取り込みはノートの成長変化ではないため、目標色を即時反映する。
