@@ -170,7 +170,7 @@ export class RuleBasedVaultAnalyzer implements VaultStructureAnalyzer {
     const separator = token.indexOf(":");
     const key = separator >= 0 ? token.slice(0, separator).toLowerCase() : "";
     const rawValue = separator >= 0 ? token.slice(separator + 1) : token;
-    const value = rawValue.replace(/^['\"]|['\"]$/g, "").toLocaleLowerCase("ja-JP");
+    const value = rawValue.replace(/^['"]|['"]$/g, "").toLocaleLowerCase("ja-JP");
 
     if (!value) return false;
     if (key === "path") return context.path.includes(value);

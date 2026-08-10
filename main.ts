@@ -38,7 +38,9 @@ export default class VaultAquariumPlugin extends Plugin {
   private lastAnalysisSignature = "";
 
   async onload(): Promise<void> {
-    this.data = mergeData(await this.loadData());
+    // loadData() は any を返すので、mergeData へ渡す前に保存データの形へ絞る。
+    const saved = (await this.loadData()) as Partial<VaultAquariumData> | null;
+    this.data = mergeData(saved);
     this.advanceAppearanceForClosedTime();
     this.lastPersistedAppearance = copyAppearance(this.data.currentAppearance);
     this.analyzer = new RuleBasedVaultAnalyzer(this.app);
@@ -190,7 +192,7 @@ export default class VaultAquariumPlugin extends Plugin {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
+    const anchor = createEl("a");
     const date = new Date().toISOString().slice(0, 10);
     anchor.href = url;
     anchor.download = `vault-aquarium-growth-${date}.json`;

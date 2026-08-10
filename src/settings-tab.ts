@@ -43,7 +43,6 @@ export class VaultAquariumSettingTab extends PluginSettingTab {
       .addSlider((slider) =>
         slider
           .setLimits(35, 300, 1)
-          .setDynamicTooltip()
           .setValue(settings.fishSize)
           .onChange(async (value) => {
             settings.fishSize = value;
@@ -57,7 +56,6 @@ export class VaultAquariumSettingTab extends PluginSettingTab {
       .addSlider((slider) =>
         slider
           .setLimits(4, 36, 1)
-          .setDynamicTooltip()
           .setValue(settings.swimSpeed)
           .onChange(async (value) => {
             settings.swimSpeed = value;
@@ -71,7 +69,6 @@ export class VaultAquariumSettingTab extends PluginSettingTab {
       .addSlider((slider) =>
         slider
           .setLimits(0.2, 1, 0.05)
-          .setDynamicTooltip()
           .setValue(settings.opacity)
           .onChange(async (value) => {
             settings.opacity = value;
@@ -183,7 +180,7 @@ export class VaultAquariumSettingTab extends PluginSettingTab {
     const settings = this.aquariumPlugin.data.settings;
     const setting = new Setting(parent)
       .setName(`${index + 1}. ${rule.name}${rule.enabled ? "" : "（無効）"}`)
-      .setDesc(`${rule.query}　—　${this.matchSummary(rule)}`);
+      .setDesc(`${rule.query} — ${this.matchSummary(rule)}`);
     const swatch = setting.nameEl.createSpan({
       cls: "vault-aquarium-rule-swatch",
     });

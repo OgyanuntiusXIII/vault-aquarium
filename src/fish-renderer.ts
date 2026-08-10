@@ -271,7 +271,7 @@ export class FishRenderer {
     this.usingFrames = useFrames;
     this.previousFrameAt = performance.now();
     if (useFrames) {
-      this.animationFrame = requestAnimationFrame(this.tick);
+      this.animationFrame = window.requestAnimationFrame(this.tick);
     } else {
       this.reducedMotionTimer = window.setInterval(
         this.intervalTick,
@@ -291,7 +291,7 @@ export class FishRenderer {
 
   private clearDriver(): void {
     if (this.animationFrame) {
-      cancelAnimationFrame(this.animationFrame);
+      window.cancelAnimationFrame(this.animationFrame);
       this.animationFrame = 0;
     }
     if (this.reducedMotionTimer) {
@@ -528,7 +528,7 @@ export class FishRenderer {
     classes: string[],
   ): HTMLDivElement {
     const element = parent.createDiv({ cls: classes.join(" ") });
-    const image = `url(\"${url}\")`;
+    const image = `url("${url}")`;
     element.style.maskImage = image;
     element.style.setProperty("-webkit-mask-image", image);
     return element;
@@ -539,7 +539,7 @@ export class FishRenderer {
     this.step(now);
     // step の中でドライバが切り替わっていない場合だけ次のフレームを予約する。
     if (this.running && this.usingFrames && this.animationFrame === 0) {
-      this.animationFrame = requestAnimationFrame(this.tick);
+      this.animationFrame = window.requestAnimationFrame(this.tick);
     }
   };
 
